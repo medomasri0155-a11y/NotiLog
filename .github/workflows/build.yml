@@ -773,6 +773,8 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import re
+          import textwrap
 
           gradle = Path("app/build.gradle.kts")
           text = gradle.read_text()
@@ -784,7 +786,7 @@ jobs:
 
           src = Path("app/src/main/java/com/notilog/app/MainActivity.kt")
           text = src.read_text()
-          marker = "                  setContentView(root)"
+          marker_pattern = re.compile(r"(?m)^([ \t]*)setContentView\(root\)[ \t]*$")
           card = r'''
                   // ---- بطاقة المطور وروابط التواصل
                   val devCard = LinearLayout(this).apply {
@@ -827,9 +829,13 @@ jobs:
                   root.addView(devCard, lp(MATCH, WRAP, 10))
           '''
           if "بطاقة المطور وروابط التواصل" not in text:
-              if marker not in text:
-                  raise SystemExit("لم أجد مكان setContentView(root) داخل MainActivity.kt")
-              text = text.replace(marker, card + "\n" + marker, 1)
+              match = marker_pattern.search(text)
+              if not match:
+                  raise SystemExit("لم أجد سطر setContentView(root) داخل MainActivity.kt")
+              indent = match.group(1)
+              card_clean = textwrap.dedent(card).strip("\n")
+              card_indented = "\n".join(indent + line if line.strip() else line for line in card_clean.splitlines())
+              text = text[:match.start()] + card_indented + "\n" + text[match.start():]
               src.write_text(text)
           print("تمت إضافة بطاقة المطور ورفع الإصدار إلى 3.0")
           PY
