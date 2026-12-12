@@ -97,7 +97,7 @@ jobs:
 
               <application
                   android:icon="@mipmap/ic_launcher"
-                  android:label="سجل الإشعارات"
+                  android:label="NotiLog - سجل الإشعارات"
                   android:supportsRtl="true"
                   android:theme="@android:style/Theme.Material.NoActionBar">
 
@@ -769,6 +769,71 @@ jobs:
           }
           EOF
 
+      - name: Add Developer Card and bump version
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          gradle = Path("app/build.gradle.kts")
+          text = gradle.read_text()
+          text = text.replace("versionCode = 2", "versionCode = 3")
+          text = text.replace('versionName = "2.0"', 'versionName = "3.0"')
+          if "versionCode = 3" not in text or 'versionName = "3.0"' not in text:
+              raise SystemExit("تعذر تحديث رقم إصدار التطبيق")
+          gradle.write_text(text)
+
+          src = Path("app/src/main/java/com/notilog/app/MainActivity.kt")
+          text = src.read_text()
+          marker = "                  setContentView(root)"
+          card = r'''
+                  // ---- بطاقة المطور وروابط التواصل
+                  val devCard = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(14), dp(12), dp(14), dp(12))
+                      background = cardBg(cCard, 16)
+                  }
+                  devCard.addView(tv("👨‍💻 المطوّر", 13f, cMuted, true))
+                  devCard.addView(tv("محمد المصري", 17f, Color.WHITE, true).apply {
+                      setPadding(0, dp(5), 0, dp(4))
+                  })
+                  devCard.addView(tv("روابط التواصل الرسمية مع المطوّر", 11f, cMuted))
+                  val socialRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER
+                  }
+
+                  fun socialButton(label: String, url: String, tint: Int) {
+                      val button = tv(label, 12f, Color.WHITE, true, Gravity.CENTER).apply {
+                          background = roundBg(tint, 10)
+                          setPadding(dp(10), dp(9), dp(10), dp(9))
+                          setOnClickListener {
+                              try {
+                                  startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                              } catch (e: Exception) {
+                                  Toast.makeText(this@MainActivity, "الرابط مش قادر يفتح دلوقتي يا باشا، جرّب تاني", Toast.LENGTH_SHORT).show()
+                              }
+                          }
+                      }
+                      socialRow.addView(button, LinearLayout.LayoutParams(0, WRAP, 1f).apply {
+                          marginStart = dp(4)
+                          marginEnd = dp(4)
+                      })
+                  }
+
+                  socialButton("واتساب", "https://wa.me/201014945682", 0xFF218C53.toInt())
+                  socialButton("فيسبوك", "https://www.facebook.com/share/1E1gcRa6HM/", 0xFF1877F2.toInt())
+                  socialButton("إنستجرام", "https://www.instagram.com/mohaamed_masri?avpt=ajM0cGg4NGd5cXgw", 0xFFE1306C.toInt())
+                  devCard.addView(socialRow, lp(MATCH, WRAP, 10))
+                  root.addView(devCard, lp(MATCH, WRAP, 10))
+          '''
+          if "بطاقة المطور وروابط التواصل" not in text:
+              if marker not in text:
+                  raise SystemExit("لم أجد مكان setContentView(root) داخل MainActivity.kt")
+              text = text.replace(marker, card + "\n" + marker, 1)
+              src.write_text(text)
+          print("تمت إضافة بطاقة المطور ورفع الإصدار إلى 3.0")
+          PY
+
       - name: Create app icon
         run: |
           pip install pillow
@@ -792,5 +857,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: NotiLog-APK
+          name: NotiLog-APK-v3.0
           path: app/build/outputs/apk/debug/*.apk
