@@ -1,0 +1,1568 @@
+name: Build VidSave APK
+
+# ===== عدّل البيانات دي بس =====
+env:
+  DEV_NAME: "Mohamed Elmasry"
+  DEV_PHONE: "201014945682"
+  DEV_FACEBOOK: ""
+  DEV_INSTAGRAM: ""
+# DEV_PHONE: الرقم بكود الدولة من غير +
+# DEV_FACEBOOK / DEV_INSTAGRAM: اكتب اليوزر أو الرابط الكامل
+# ===============================
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Create project files
+        run: |
+          mkdir -p app/src/main/java/com/vidsave/app
+          mkdir -p app/src/main/res/mipmap-nodpi
+          mkdir -p app/src/main/res/drawable-nodpi
+
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "VidSave"
+          include(":app")
+          EOF
+
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2g
+          android.useAndroidX=false
+          kotlin.code.style=official
+          EOF
+
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.vidsave.app"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.vidsave.app"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission
+                  android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+                  android:maxSdkVersion="28" />
+
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.LAUNCHER" />
+                  </intent>
+              </queries>
+
+              <application
+                  android:icon="@mipmap/ic_launcher"
+                  android:label="VidSave"
+                  android:supportsRtl="true"
+                  android:usesCleartextTraffic="true"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTop"
+                      android:configChanges="orientation|screenSize|keyboardHidden"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                      <intent-filter>
+                          <action android:name="android.intent.action.SEND" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <data android:mimeType="text/plain" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/vidsave/app/MainActivity.kt <<'EOF'
+          package com.vidsave.app
+
+          import android.Manifest
+          import android.app.Activity
+          import android.app.AlertDialog
+          import android.app.DownloadManager
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.content.res.ColorStateList
+          import android.graphics.Bitmap
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Environment
+          import android.os.Handler
+          import android.os.Looper
+          import android.view.Gravity
+          import android.view.View
+          import android.view.ViewGroup
+          import android.view.inputmethod.EditorInfo
+          import android.text.Editable
+          import android.text.TextWatcher
+          import android.view.inputmethod.InputMethodManager
+          import android.webkit.CookieManager
+          import android.webkit.MimeTypeMap
+          import android.webkit.URLUtil
+          import android.webkit.WebChromeClient
+          import android.webkit.WebResourceRequest
+          import android.webkit.WebResourceResponse
+          import android.webkit.WebView
+          import android.webkit.WebViewClient
+          import android.widget.EditText
+          import android.widget.FrameLayout
+          import android.widget.ImageView
+          import android.widget.LinearLayout
+          import android.widget.ProgressBar
+          import android.widget.ScrollView
+          import android.widget.TextView
+          import android.widget.Toast
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import org.json.JSONTokener
+          import java.net.URLEncoder
+
+          class MainActivity : Activity() {
+
+              // بيانات المطوّر (بتتعدّل من أول ملف الـ workflow)
+              private val devName = "__DEV_NAME__"
+              private val devPhone = "__DEV_PHONE__"
+              private val devFacebook = "__DEV_FACEBOOK__"
+              private val devInstagram = "__DEV_INSTAGRAM__"
+
+              private val cBg = 0xFF0B0F1A.toInt()
+              private val cCard = 0xFF151B2D.toInt()
+              private val cCard2 = 0xFF1F2842.toInt()
+              private val cStroke = 0xFF2A3452.toInt()
+              private val cMuted = 0xFF8D97B3.toInt()
+              private val cAccent = 0xFF4C8DFF.toInt()
+              private val cTeal = 0xFF14B8A6.toInt()
+              private val cRed = 0xFFFF6B72.toInt()
+              private val cAmber = 0xFFF5B83D.toInt()
+              private val cAmberBg = 0xFF292212.toInt()
+
+              private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+              private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+
+              private lateinit var webView: WebView
+              private lateinit var urlBar: EditText
+              private lateinit var homeCard: View
+              private lateinit var foundBtn: TextView
+              private lateinit var pbar: ProgressBar
+              private lateinit var browserPage: LinearLayout
+              private lateinit var dlPage: LinearLayout
+              private lateinit var dlBox: LinearLayout
+              private lateinit var dlSearch: EditText
+              private lateinit var aboutPage: ScrollView
+
+              private val tabs = ArrayList<TextView>()
+              private var tab = 0
+              private val found = LinkedHashSet<String>()
+              private val rowStatus = HashMap<Long, TextView>()
+              private val rowBar = HashMap<Long, ProgressBar>()
+              private val handler = Handler(Looper.getMainLooper())
+              private val prefs by lazy { getSharedPreferences("vs", MODE_PRIVATE) }
+
+              private val ticker = object : Runnable {
+                  override fun run() {
+                      if (tab == 1) {
+                          tickDownloads()
+                          handler.postDelayed(this, 1000)
+                      }
+                  }
+              }
+
+              private val mediaExt = listOf(
+                  ".mp4", ".webm", ".m4v", ".mov", ".mkv", ".3gp",
+                  ".mp3", ".m4a", ".aac", ".ogg", ".wav"
+              )
+
+              // ---------- helpers ----------
+              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+              private fun roundBg(color: Int, r: Int): GradientDrawable =
+                  GradientDrawable().apply {
+                      setColor(color)
+                      cornerRadius = dp(r).toFloat()
+                  }
+
+              private fun cardBg(color: Int, r: Int): GradientDrawable =
+                  roundBg(color, r).apply { setStroke(dp(1), cStroke) }
+
+              private fun lp(w: Int, h: Int, top: Int = 0): LinearLayout.LayoutParams =
+                  LinearLayout.LayoutParams(w, h).apply { topMargin = dp(top) }
+
+              private fun tv(t: String, size: Float, color: Int = Color.WHITE, bold: Boolean = false, grav: Int = Gravity.START): TextView =
+                  TextView(this).apply {
+                      text = t
+                      textSize = size
+                      setTextColor(color)
+                      if (bold) typeface = Typeface.DEFAULT_BOLD
+                      gravity = grav
+                  }
+
+              private fun toast(m: String) {
+                  Toast.makeText(this, m, Toast.LENGTH_SHORT).show()
+              }
+
+              private fun versionName(): String {
+                  return try {
+                      packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+                  } catch (e: Exception) {
+                      ""
+                  }
+              }
+
+              // ---------- المتصفح + اكتشاف الفيديوهات ----------
+              private fun isMedia(u: String): Boolean {
+                  val path = u.substringBefore("?").substringBefore("#").lowercase()
+                  for (e in mediaExt) {
+                      if (path.endsWith(e)) return true
+                  }
+                  return false
+              }
+
+              private fun sniff(u: String) {
+                  if (!(u.startsWith("http://") || u.startsWith("https://"))) return
+                  if (!isMedia(u)) return
+                  runOnUiThread {
+                      if (found.add(u)) updateFound()
+                  }
+              }
+
+              private fun updateFound() {
+                  if (found.isEmpty()) {
+                      foundBtn.visibility = View.GONE
+                  } else {
+                      foundBtn.text = "⬇️  لقيت " + found.size.toString() + " فيديو — دوس عشان تحمّل"
+                      foundBtn.visibility = View.VISIBLE
+                  }
+              }
+
+              private fun scanJs(after: (() -> Unit)?) {
+                  val js = "(function(){var r=[];document.querySelectorAll('video,audio,source').forEach(function(e){var s=e.currentSrc||e.src;if(s)r.push(s)});return JSON.stringify(r)})()"
+                  webView.evaluateJavascript(js) { v ->
+                      try {
+                          if (v != null && v != "null") {
+                              val s = JSONTokener(v).nextValue() as String
+                              val arr = JSONArray(s)
+                              for (i in 0 until arr.length()) {
+                                  val u = arr.getString(i)
+                                  if (u.startsWith("http://") || u.startsWith("https://")) found.add(u)
+                              }
+                          }
+                      } catch (e: Exception) {
+                          // نتجاهل
+                      }
+                      updateFound()
+                      if (after != null) after()
+                  }
+              }
+
+              private fun hideKeyboard() {
+                  val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                  imm.hideSoftInputFromWindow(urlBar.windowToken, 0)
+              }
+
+              private fun loadPage(url: String) {
+                  homeCard.visibility = View.GONE
+                  hideKeyboard()
+                  webView.loadUrl(url)
+              }
+
+              // ---------- المفضلة / المواقع المحفوظة ----------
+              private fun addBookmark() {
+                  val url = webView.url ?: run {
+                      toast("افتح موقع الأول يا باشا")
+                      return
+                  }
+                  if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                      toast("الرابط ده مش صالح للحفظ")
+                      return
+                  }
+                  val old = JSONArray(prefs.getString("bookmarks", "[]") ?: "[]")
+                  for (i in 0 until old.length()) {
+                      if (old.getJSONObject(i).optString("url") == url) {
+                          toast("الموقع محفوظ عندك بالفعل ⭐")
+                          return
+                      }
+                  }
+                  val title = webView.title?.takeIf { it.isNotBlank() } ?: Uri.parse(url).host ?: url
+                  old.put(JSONObject().put("title", title).put("url", url))
+                  prefs.edit().putString("bookmarks", old.toString()).apply()
+                  toast("اتحفظ في المفضلة ⭐")
+              }
+
+              private fun showBookmarks() {
+                  val arr = JSONArray(prefs.getString("bookmarks", "[]") ?: "[]")
+                  if (arr.length() == 0) {
+                      AlertDialog.Builder(this).setTitle("المواقع المفضلة ⭐")
+                          .setMessage("لسه مفيش مواقع محفوظة. افتح موقع واضغط ⭐ حفظ.")
+                          .setPositiveButton("تمام", null).show()
+                      return
+                  }
+                  val names = ArrayList<String>()
+                  val urls = ArrayList<String>()
+                  for (i in 0 until arr.length()) {
+                      val o = arr.getJSONObject(i)
+                      names.add(o.optString("title", "موقع محفوظ") + "\n" + o.optString("url"))
+                      urls.add(o.optString("url"))
+                  }
+                  AlertDialog.Builder(this).setTitle("المواقع المفضلة ⭐")
+                      .setItems(names.toTypedArray()) { _, which -> loadPage(urls[which]) }
+                      .setNeutralButton("مسح الكل") { _, _ ->
+                          AlertDialog.Builder(this).setTitle("مسح المفضلة؟")
+                              .setMessage("هتمسح كل المواقع المحفوظة من القائمة.")
+                              .setPositiveButton("امسح") { _, _ ->
+                                  prefs.edit().remove("bookmarks").apply()
+                                  toast("المفضلة اتمسحت")
+                              }.setNegativeButton("إلغاء", null).show()
+                      }
+                      .setNegativeButton("إغلاق", null).show()
+              }
+
+              // ---------- سجل التصفح ----------
+              private fun saveVisit(url: String?) {
+                  if (url.isNullOrBlank() || !(url.startsWith("https://") || url.startsWith("http://"))) return
+                  val arr = JSONArray(prefs.getString("visits", "[]") ?: "[]")
+                  if (arr.length() > 0 && arr.optJSONObject(0)?.optString("url") == url) return
+                  val title = webView.title?.takeIf { it.isNotBlank() } ?: (Uri.parse(url).host ?: url)
+                  val next = JSONArray()
+                  next.put(JSONObject().put("title", title).put("url", url).put("time", System.currentTimeMillis()))
+                  for (i in 0 until arr.length()) {
+                      if (i < 99 && arr.optJSONObject(i)?.optString("url") != url) next.put(arr.getJSONObject(i))
+                  }
+                  prefs.edit().putString("visits", next.toString()).apply()
+              }
+
+              private fun showHistory() {
+                  val arr = JSONArray(prefs.getString("visits", "[]") ?: "[]")
+                  if (arr.length() == 0) {
+                      AlertDialog.Builder(this).setTitle("📜 سجل التصفح")
+                          .setMessage("لسه مفيش صفحات في سجل التصفح.")
+                          .setPositiveButton("تمام", null).show()
+                      return
+                  }
+                  val titles = ArrayList<String>()
+                  val urls = ArrayList<String>()
+                  for (i in 0 until arr.length()) {
+                      val o = arr.getJSONObject(i)
+                      titles.add(o.optString("title", "صفحة") + "\n" + o.optString("url"))
+                      urls.add(o.optString("url"))
+                  }
+                  AlertDialog.Builder(this).setTitle("📜 سجل التصفح")
+                      .setItems(titles.toTypedArray()) { _, which -> loadPage(urls[which]) }
+                      .setNeutralButton("مسح السجل") { _, _ ->
+                          AlertDialog.Builder(this).setTitle("مسح سجل التصفح؟")
+                              .setMessage("هيتم مسح الصفحات المحفوظة في السجل فقط.")
+                              .setPositiveButton("امسح") { _, _ ->
+                                  prefs.edit().remove("visits").apply()
+                                  toast("سجل التصفح اتمسح")
+                              }.setNegativeButton("إلغاء", null).show()
+                      }
+                      .setNegativeButton("إغلاق", null).show()
+              }
+
+              // ---------- وضع سطح المكتب ----------
+              private fun toggleDesktopMode() {
+                  val enabled = !prefs.getBoolean("desktop_mode", false)
+                  prefs.edit().putBoolean("desktop_mode", enabled).apply()
+                  val settings = webView.settings
+                  settings.userAgentString = if (enabled) {
+                      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                  } else {
+                      WebSettings.getDefaultUserAgent(this)
+                  }
+                  settings.useWideViewPort = enabled
+                  settings.loadWithOverviewMode = enabled
+                  toast(if (enabled) "وضع سطح المكتب اتفعّل 🖥️" else "رجعنا لوضع الموبايل 📱")
+                  val current = webView.url
+                  if (!current.isNullOrBlank()) webView.reload()
+              }
+
+              private fun go() {
+                  val t = urlBar.text.toString().trim()
+                  if (t.isEmpty()) return
+                  val url = if (t.startsWith("http://") || t.startsWith("https://")) {
+                      t
+                  } else if (!t.contains(" ") && t.contains(".")) {
+                      "https://" + t
+                  } else {
+                      "https://www.google.com/search?q=" + URLEncoder.encode(t, "UTF-8")
+                  }
+                  loadPage(url)
+              }
+
+              private fun showFoundDialog() {
+                  if (found.isEmpty()) {
+                      toast("لسه ملقيتش فيديو.. شغّل الفيديو ثواني وجرّب تاني")
+                      return
+                  }
+                  val list = ArrayList<String>(found)
+                  val labels = ArrayList<CharSequence>()
+                  for (u in list) {
+                      val n = URLUtil.guessFileName(u, null, null)
+                      val host = try {
+                          Uri.parse(u).host ?: ""
+                      } catch (e: Exception) {
+                          ""
+                      }
+                      labels.add(n + "\n" + host)
+                  }
+                  AlertDialog.Builder(this)
+                      .setTitle("اختار اللي تحمّله")
+                      .setItems(labels.toTypedArray()) { _, which -> download(list[which]) }
+                      .setNegativeButton("إلغاء", null)
+                      .show()
+              }
+
+              // ---------- التحميل ----------
+              private fun download(u: String) {
+                  try {
+                      val n0 = URLUtil.guessFileName(u, null, null)
+                      var name = if (n0.isNullOrBlank()) "video.mp4" else n0
+                      if (name.endsWith(".bin")) name = name.removeSuffix(".bin") + ".mp4"
+                      val lower = name.lowercase()
+                      val audio = lower.endsWith(".mp3") || lower.endsWith(".m4a") ||
+                          lower.endsWith(".aac") || lower.endsWith(".ogg") || lower.endsWith(".wav")
+                      val fileName = System.currentTimeMillis().toString() + "_" + name
+
+                      val req = DownloadManager.Request(Uri.parse(u))
+                          .setTitle(name)
+                          .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                          .addRequestHeader("User-Agent", webView.settings.userAgentString)
+                      val cookie = CookieManager.getInstance().getCookie(u)
+                      if (cookie != null) req.addRequestHeader("Cookie", cookie)
+                      val ref = webView.url
+                      if (ref != null) req.addRequestHeader("Referer", ref)
+
+                      val ext = name.substringAfterLast('.', "").lowercase()
+                      val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                          ?: (if (audio) "audio/mpeg" else "video/mp4")
+                      req.setMimeType(mime)
+                      if (audio) {
+                          req.setDestinationInExternalPublicDir(Environment.DIRECTORY_MUSIC, "VidSave/" + fileName)
+                      } else {
+                          req.setDestinationInExternalPublicDir(Environment.DIRECTORY_MOVIES, "VidSave/" + fileName)
+                      }
+
+                      val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                      val id = dm.enqueue(req)
+                      addHistory(id, name)
+                      toast("بدأ التحميل ✅ تابعه من تاب التحميلات")
+                  } catch (e: Exception) {
+                      toast("معرفتش أبدأ التحميل: " + (e.message ?: ""))
+                  }
+              }
+
+              private fun addHistory(id: Long, name: String) {
+                  val old = JSONArray(prefs.getString("list", "[]") ?: "[]")
+                  val arr = JSONArray()
+                  arr.put(
+                      JSONObject()
+                          .put("id", id)
+                          .put("name", name)
+                          .put("time", System.currentTimeMillis())
+                  )
+                  var i = 0
+                  while (i < old.length() && i < 49) {
+                      arr.put(old.getJSONObject(i))
+                      i++
+                  }
+                  prefs.edit().putString("list", arr.toString()).apply()
+              }
+
+              private fun removeHistory(id: Long) {
+                  val old = JSONArray(prefs.getString("list", "[]") ?: "[]")
+                  val arr = JSONArray()
+                  for (i in 0 until old.length()) {
+                      val o = old.getJSONObject(i)
+                      if (o.optLong("id") != id) arr.put(o)
+                  }
+                  prefs.edit().putString("list", arr.toString()).apply()
+              }
+
+              private fun applyStatus(id: Long, st: TextView, bar: ProgressBar) {
+                  val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                  var s = -1
+                  var done = 0L
+                  var total = 0L
+                  val c = dm.query(DownloadManager.Query().setFilterById(id))
+                  if (c != null) {
+                      if (c.moveToFirst()) {
+                          s = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                          done = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                          total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                      }
+                      c.close()
+                  }
+                  when (s) {
+                      DownloadManager.STATUS_SUCCESSFUL -> {
+                          st.text = "✅ تم التحميل — دوس عشان تفتحه"
+                          st.setTextColor(0xFF4ADE80.toInt())
+                          bar.progress = 100
+                      }
+                      DownloadManager.STATUS_FAILED -> {
+                          st.text = "❌ التحميل فشل (ممكن اللينك خلص أو الموقع رافض)"
+                          st.setTextColor(cRed)
+                          bar.progress = 0
+                      }
+                      DownloadManager.STATUS_PAUSED -> {
+                          st.text = "⏸ واقف.. استنى النت"
+                          st.setTextColor(cAmber)
+                      }
+                      DownloadManager.STATUS_PENDING -> {
+                          st.text = "⏳ في الانتظار"
+                          st.setTextColor(cMuted)
+                      }
+                      DownloadManager.STATUS_RUNNING -> {
+                          val pc = if (total > 0) (done * 100 / total).toInt() else 0
+                          st.text = "⬇️ جاري التحميل... " + pc.toString() + "%"
+                          st.setTextColor(cTeal)
+                          bar.progress = pc
+                      }
+                      else -> {
+                          st.text = "🗑 الملف اتمسح"
+                          st.setTextColor(cMuted)
+                          bar.progress = 0
+                      }
+                  }
+              }
+
+              private fun tickDownloads() {
+                  for ((id, st) in rowStatus) {
+                      val b = rowBar[id]
+                      if (b != null) applyStatus(id, st, b)
+                  }
+              }
+
+              private fun shareFile(id: Long) {
+                  try {
+                      val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                      val uri = dm.getUriForDownloadedFile(id)
+                      if (uri == null) {
+                          toast("الملف لسه مخلصش أو اتمسح")
+                          return
+                      }
+                      val mime = dm.getMimeTypeForDownloadedFile(id) ?: "video/*"
+                      val share = Intent(Intent.ACTION_SEND).apply {
+                          type = mime
+                          putExtra(Intent.EXTRA_STREAM, uri)
+                          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                      }
+                      startActivity(Intent.createChooser(share, "مشاركة الملف"))
+                  } catch (e: Exception) {
+                      toast("مش قادر أشارك الملف دلوقتي")
+                  }
+              }
+
+              private fun openFile(id: Long) {
+                  val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                  val uri = dm.getUriForDownloadedFile(id)
+                  if (uri == null) {
+                      toast("الملف لسه مخلصش أو اتمسح")
+                      return
+                  }
+                  val mime = dm.getMimeTypeForDownloadedFile(id) ?: "video/*"
+                  val i = Intent(Intent.ACTION_VIEW)
+                      .setDataAndType(uri, mime)
+                      .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                  try {
+                      startActivity(i)
+                  } catch (e: Exception) {
+                      toast("مفيش برنامج يفتح الملف ده")
+                  }
+              }
+
+              private fun confirmRemove(id: Long) {
+                  AlertDialog.Builder(this)
+                      .setTitle("تمسح التحميل ده؟")
+                      .setMessage("الملف نفسه هيتمسح من الموبايل كمان")
+                      .setPositiveButton("امسح") { _, _ ->
+                          try {
+                              val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                              dm.remove(id)
+                          } catch (e: Exception) {
+                              // نتجاهل
+                          }
+                          removeHistory(id)
+                          renderDownloads()
+                      }
+                      .setNegativeButton("لأ", null)
+                      .show()
+              }
+
+              // ---------- تنظيف التحميلات المكتملة ----------
+              private fun clearCompletedDownloads() {
+                  val arr = JSONArray(prefs.getString("list", "[]") ?: "[]")
+                  val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                  val keep = JSONArray()
+                  var removed = 0
+                  for (i in 0 until arr.length()) {
+                      val o = arr.getJSONObject(i)
+                      val id = o.optLong("id")
+                      var successful = false
+                      val cursor = dm.query(DownloadManager.Query().setFilterById(id))
+                      if (cursor != null) {
+                          if (cursor.moveToFirst()) {
+                              successful = cursor.getInt(
+                                  cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
+                              ) == DownloadManager.STATUS_SUCCESSFUL
+                          }
+                          cursor.close()
+                      }
+                      if (successful) {
+                          dm.remove(id) // يحذف الملف المكتمل من الجهاز أيضًا
+                          removed++
+                      } else {
+                          keep.put(o)
+                      }
+                  }
+                  prefs.edit().putString("list", keep.toString()).apply()
+                  renderDownloads()
+                  toast(if (removed > 0) "اتمسح $removed تحميل مكتمل" else "مفيش تحميلات مكتملة للمسح")
+              }
+
+              // ---------- مشاركة ملخص التحميلات ----------
+              private fun shareDownloadList() {
+                  val arr = JSONArray(prefs.getString("list", "[]") ?: "[]")
+                  if (arr.length() == 0) {
+                      toast("مفيش تحميلات في السجل")
+                      return
+                  }
+                  val lines = StringBuilder("📥 سجل تحميلات VidSave\n\n")
+                  for (i in 0 until arr.length()) {
+                      val item = arr.optJSONObject(i) ?: continue
+                      lines.append(i + 1).append(". ")
+                          .append(item.optString("name", "ملف"))
+                          .append('\n')
+                  }
+                  lines.append("\nتم إنشاء القائمة من تطبيق VidSave")
+                  val send = Intent(Intent.ACTION_SEND).apply {
+                      type = "text/plain"
+                      putExtra(Intent.EXTRA_SUBJECT, "سجل تحميلات VidSave")
+                      putExtra(Intent.EXTRA_TEXT, lines.toString())
+                  }
+                  startActivity(Intent.createChooser(send, "شارك سجل التحميلات"))
+              }
+
+              private fun renderDownloads() {
+                  dlBox.removeAllViews()
+                  rowStatus.clear()
+                  rowBar.clear()
+                  val arr = JSONArray(prefs.getString("list", "[]") ?: "[]")
+                  if (arr.length() == 0) {
+                      val e = tv("لسه محمّلتش حاجة يا باشا..\nافتح المتصفح وحمّل أول فيديو 😎", 14f, cMuted, false, Gravity.CENTER)
+                      e.setPadding(0, dp(40), 0, 0)
+                      dlBox.addView(e)
+                      return
+                  }
+                  val query = if (::dlSearch.isInitialized) dlSearch.text.toString().trim().lowercase() else ""
+                  for (i in 0 until arr.length()) {
+                      val o = arr.getJSONObject(i)
+                      val id = o.optLong("id")
+                      val fileName = o.optString("name", "video")
+                      if (query.isNotEmpty() && !fileName.lowercase().contains(query)) continue
+                      val row = LinearLayout(this)
+                      row.orientation = LinearLayout.VERTICAL
+                      row.background = cardBg(cCard, 14)
+                      row.setPadding(dp(14), dp(12), dp(14), dp(12))
+                      row.layoutParams = lp(MATCH, WRAP, 8)
+
+                      row.addView(tv(fileName, 14f, Color.WHITE, true))
+                      val st = tv("", 12f, cMuted)
+                      row.addView(st, lp(MATCH, WRAP, 4))
+                      val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+                      bar.max = 100
+                      bar.progressTintList = ColorStateList.valueOf(cTeal)
+                      row.addView(bar, lp(MATCH, dp(5), 8))
+
+                      val actions = LinearLayout(this)
+                      actions.orientation = LinearLayout.HORIZONTAL
+                      actions.gravity = Gravity.END
+                      val share = tv("↗ مشاركة", 12f, Color.WHITE, true, Gravity.CENTER)
+                      share.background = roundBg(cAccent, 10)
+                      share.setPadding(dp(12), dp(7), dp(12), dp(7))
+                      share.setOnClickListener { shareFile(id) }
+                      val remove = tv("🗑 حذف", 12f, Color.WHITE, true, Gravity.CENTER)
+                      remove.background = roundBg(cRed, 10)
+                      remove.setPadding(dp(12), dp(7), dp(12), dp(7))
+                      remove.setOnClickListener { confirmRemove(id) }
+                      actions.addView(share)
+                      actions.addView(remove, lp(WRAP, WRAP, 0).apply { marginStart = dp(8) })
+                      row.addView(actions, lp(MATCH, WRAP, 10))
+
+                      row.setOnClickListener { openFile(id) }
+                      row.setOnLongClickListener {
+                          confirmRemove(id)
+                          true
+                      }
+                      rowStatus[id] = st
+                      rowBar[id] = bar
+                      applyStatus(id, st, bar)
+                      dlBox.addView(row)
+                  }
+              }
+
+              // ---------- التابات ----------
+              private fun styleTab(t: TextView, on: Boolean) {
+                  t.setTextColor(if (on) Color.WHITE else cMuted)
+                  t.background = roundBg(if (on) 0xFF1E3A78.toInt() else Color.TRANSPARENT, 14)
+              }
+
+              private fun showTab(i: Int) {
+                  tab = i
+                  browserPage.visibility = if (i == 0) View.VISIBLE else View.GONE
+                  dlPage.visibility = if (i == 1) View.VISIBLE else View.GONE
+                  aboutPage.visibility = if (i == 2) View.VISIBLE else View.GONE
+                  for (k in tabs.indices) styleTab(tabs[k], k == i)
+                  handler.removeCallbacks(ticker)
+                  if (i == 0) webView.onResume() else webView.onPause()
+                  if (i == 1) {
+                      renderDownloads()
+                      handler.post(ticker)
+                  }
+              }
+
+              // ---------- فتح روابط المطوّر ----------
+              private fun openLink(url: String, pkg: String?) {
+                  try {
+                      val i = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                      if (pkg != null) i.setPackage(pkg)
+                      startActivity(i)
+                  } catch (e: Exception) {
+                      if (pkg != null) {
+                          openLink(url, null)
+                      } else {
+                          toast("مش عارف أفتح اللينك ده")
+                      }
+                  }
+              }
+
+              private fun openWhatsApp() {
+                  val num = devPhone.filter { it.isDigit() }
+                  if (num.isEmpty()) {
+                      toast("رقم الواتساب لسه متضبطش")
+                      return
+                  }
+                  val msg = URLEncoder.encode("سلام يا محمد، أنا جاي من تطبيق VidSave", "UTF-8")
+                  openLink("https://wa.me/" + num + "?text=" + msg, "com.whatsapp")
+              }
+
+              private fun openFacebook() {
+                  val v = devFacebook.trim()
+                  if (v.isEmpty()) {
+                      toast("لينك الفيسبوك لسه متضبطش")
+                      return
+                  }
+                  val url = if (v.startsWith("http")) v else "https://www.facebook.com/" + v.trimStart('@', '/')
+                  openLink(url, "com.facebook.katana")
+              }
+
+              private fun openInstagram() {
+                  val v = devInstagram.trim()
+                  if (v.isEmpty()) {
+                      toast("لينك الإنستجرام لسه متضبطش")
+                      return
+                  }
+                  val url = if (v.startsWith("http")) v else "https://www.instagram.com/" + v.trimStart('@', '/')
+                  openLink(url, "com.instagram.android")
+              }
+
+              private fun contactBtn(label: String, bg: GradientDrawable, onClick: () -> Unit): TextView {
+                  val b = tv(label, 15f, Color.WHITE, true, Gravity.CENTER)
+                  b.background = bg
+                  b.setOnClickListener { onClick() }
+                  return b
+              }
+
+              // ---------- صفحة المطوّر ----------
+              private fun buildAbout(): ScrollView {
+                  val sv = ScrollView(this)
+                  val col = LinearLayout(this)
+                  col.orientation = LinearLayout.VERTICAL
+                  col.setPadding(dp(16), dp(34), dp(16), dp(24))
+
+                  val top = LinearLayout(this)
+                  top.orientation = LinearLayout.VERTICAL
+                  top.gravity = Gravity.CENTER_HORIZONTAL
+                  val logo = ImageView(this)
+                  logo.setImageResource(R.drawable.logo)
+                  top.addView(logo, LinearLayout.LayoutParams(dp(96), dp(96)))
+                  top.addView(tv("VidSave", 26f, Color.WHITE, true, Gravity.CENTER), lp(MATCH, WRAP, 12))
+                  top.addView(
+                      tv("محمّل الفيديوهات  •  الإصدار " + versionName(), 12f, cMuted, false, Gravity.CENTER),
+                      lp(MATCH, WRAP, 4)
+                  )
+                  col.addView(top)
+
+                  val feat = LinearLayout(this)
+                  feat.orientation = LinearLayout.VERTICAL
+                  feat.background = cardBg(cCard, 18)
+                  feat.setPadding(dp(16), dp(16), dp(16), dp(14))
+                  feat.layoutParams = lp(MATCH, WRAP, 20)
+                  feat.addView(tv("التطبيق بيعمل إيه؟", 15f, Color.WHITE, true))
+                  val lines = listOf(
+                      "🌐  متصفح جوّه التطبيق بيكتشف الفيديوهات لوحده",
+                      "⬇️  تحميل بضغطة واحدة",
+                      "📂  الملفات بتتحفظ في Movies/VidSave",
+                      "🔎  بحث سريع في سجل التحميلات",
+                      "↗  مشاركة الملفات بعد اكتمالها",
+                      "⭐  حفظ المواقع المفضلة وفتحها بسرعة",
+                      "📜  سجل تصفح للرجوع للصفحات السابقة مع إمكانية مسحه",
+                      "🖥️  وضع سطح المكتب للمواقع اللي بتحتاج عرض الكمبيوتر",\n                      "🎵  قسم TikTok لإدخال الرابط وفتحه داخل المتصفح",\n                      "📋  نسخ رابط الصفحة الحالية أو مشاركته بسهولة",\n                      "🔎  التحكم في تكبير وتصغير خط صفحات الويب وإعادته طبيعيًا",
+                      "⏮️⏭️  أزرار رجوع وتقدم وتحديث والعودة للرئيسية",
+                      "🔎＋－  تكبير وتصغير محتوى صفحات الويب",
+                      "🧹  مسح الكاش مع الحفاظ على السجل والمفضلة",
+                      "🔒  من غير حسابات ومن غير إعلانات"
+                  )
+                  for (line in lines) {
+                      val t = tv(line, 13f, 0xFFD6DCEB.toInt())
+                      t.setPadding(0, dp(8), 0, 0)
+                      feat.addView(t)
+                  }
+                  col.addView(feat)
+
+                  val card = LinearLayout(this)
+                  card.orientation = LinearLayout.VERTICAL
+                  card.gravity = Gravity.CENTER_HORIZONTAL
+                  card.background = cardBg(cCard, 22)
+                  card.setPadding(dp(18), dp(22), dp(18), dp(18))
+                  card.layoutParams = lp(MATCH, WRAP, 16)
+
+                  var initials = devName.split(" ").filter { it.isNotEmpty() }.take(2).joinToString("") { it.take(1).uppercase() }
+                  if (initials.isEmpty()) initials = "M"
+                  val avatar = tv(initials, 26f, Color.WHITE, true, Gravity.CENTER)
+                  val avBg = GradientDrawable(
+                      GradientDrawable.Orientation.TL_BR,
+                      intArrayOf(0xFF14B8A6.toInt(), 0xFF3B6EF5.toInt())
+                  )
+                  avBg.shape = GradientDrawable.OVAL
+                  avatar.background = avBg
+                  card.addView(avatar, LinearLayout.LayoutParams(dp(78), dp(78)))
+
+                  card.addView(tv("DEVELOPER", 11f, cMuted, true, Gravity.CENTER), lp(MATCH, WRAP, 12))
+                  card.addView(tv(devName, 22f, Color.WHITE, true, Gravity.CENTER), lp(MATCH, WRAP, 2))
+                  card.addView(tv("App Developer", 13f, cAccent, true, Gravity.CENTER), lp(MATCH, WRAP, 2))
+                  card.addView(
+                      tv("عندك فكرة تطبيق أو واجهتك مشكلة؟ كلمني في أي وقت", 13f, cMuted, false, Gravity.CENTER),
+                      lp(MATCH, WRAP, 10)
+                  )
+
+                  card.addView(
+                      contactBtn("💬  كلمني على واتساب", roundBg(0xFF25D366.toInt(), 14)) { openWhatsApp() },
+                      lp(MATCH, dp(50), 16)
+                  )
+                  card.addView(
+                      contactBtn("📘  فيسبوك", roundBg(0xFF1877F2.toInt(), 14)) { openFacebook() },
+                      lp(MATCH, dp(50), 10)
+                  )
+                  val igBg = GradientDrawable(
+                      GradientDrawable.Orientation.LEFT_RIGHT,
+                      intArrayOf(0xFFF58529.toInt(), 0xFFDD2A7B.toInt(), 0xFF8134AF.toInt())
+                  )
+                  igBg.cornerRadius = dp(14).toFloat()
+                  card.addView(
+                      contactBtn("📸  إنستجرام", igBg) { openInstagram() },
+                      lp(MATCH, dp(50), 10)
+                  )
+                  col.addView(card)
+
+                  col.addView(tv("© " + devName, 11f, cMuted, false, Gravity.CENTER), lp(MATCH, WRAP, 18))
+                  sv.addView(col)
+                  return sv
+              }
+
+              // ---------- صفحة المتصفح ----------
+              private fun buildBrowser() {
+                  browserPage = LinearLayout(this)
+                  browserPage.orientation = LinearLayout.VERTICAL
+                  browserPage.setPadding(dp(12), dp(34), dp(12), dp(6))
+
+                  // هيدر صغير
+                  val header = LinearLayout(this)
+                  header.orientation = LinearLayout.HORIZONTAL
+                  header.gravity = Gravity.CENTER_VERTICAL
+                  header.setPadding(dp(12), dp(10), dp(12), dp(10))
+                  val hBg = GradientDrawable(
+                      GradientDrawable.Orientation.LEFT_RIGHT,
+                      intArrayOf(0xFF14B8A6.toInt(), 0xFF3B6EF5.toInt())
+                  )
+                  hBg.cornerRadius = dp(18).toFloat()
+                  header.background = hBg
+                  val logo = ImageView(this)
+                  logo.setImageResource(R.drawable.logo)
+                  header.addView(logo, LinearLayout.LayoutParams(dp(40), dp(40)))
+                  val hCol = LinearLayout(this)
+                  hCol.orientation = LinearLayout.VERTICAL
+                  hCol.addView(tv("VidSave", 18f, Color.WHITE, true))
+                  hCol.addView(tv("حمّل الفيديو من أي موقع بتتصفحه", 11f, 0xCCFFFFFF.toInt()))
+                  header.addView(hCol, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(12) })
+                  browserPage.addView(header)
+
+                  // شريط العنوان
+                  val back = tv("→", 20f, Color.WHITE, true, Gravity.CENTER)
+                  back.background = cardBg(cCard2, 12)
+                  back.setPadding(dp(14), dp(8), dp(14), dp(8))
+                  back.setOnClickListener {
+                      if (webView.canGoBack()) webView.goBack()
+                  }
+                  urlBar = EditText(this)
+                  urlBar.hint = "اكتب اللينك أو دوّر..."
+                  urlBar.setHintTextColor(cMuted)
+                  urlBar.setTextColor(Color.WHITE)
+                  urlBar.textSize = 13f
+                  urlBar.setSingleLine(true)
+                  urlBar.imeOptions = EditorInfo.IME_ACTION_GO
+                  urlBar.layoutDirection = View.LAYOUT_DIRECTION_LTR
+                  urlBar.background = cardBg(cCard, 12)
+                  urlBar.setPadding(dp(12), dp(10), dp(12), dp(10))
+                  urlBar.setOnEditorActionListener { _, actionId, _ ->
+                      if (actionId == EditorInfo.IME_ACTION_GO) {
+                          go()
+                          true
+                      } else {
+                          false
+                      }
+                  }
+                  val goBtn = tv("🔎", 18f, Color.WHITE, true, Gravity.CENTER)
+                  goBtn.background = roundBg(cTeal, 12)
+                  goBtn.setPadding(dp(14), dp(8), dp(14), dp(8))
+                  goBtn.setOnClickListener { go() }
+
+                  val addr = LinearLayout(this)
+                  addr.orientation = LinearLayout.HORIZONTAL
+                  addr.gravity = Gravity.CENTER_VERTICAL
+                  addr.addView(back)
+                  addr.addView(urlBar, LinearLayout.LayoutParams(0, WRAP, 1f).apply {
+                      marginStart = dp(6)
+                      marginEnd = dp(6)
+                  })
+                  addr.addView(goBtn)
+                  val starBtn = tv("⭐", 17f, Color.WHITE, true, Gravity.CENTER)
+                  starBtn.background = roundBg(cAmberBg, 12)
+                  starBtn.setPadding(dp(10), dp(8), dp(10), dp(8))
+                  starBtn.setOnClickListener { addBookmark() }
+                  addr.addView(starBtn, lp(WRAP, WRAP, 0).apply { marginStart = dp(6) })
+                  val savedBtn = tv("📚", 17f, Color.WHITE, true, Gravity.CENTER)
+                  savedBtn.background = cardBg(cCard2, 12)
+                  savedBtn.setPadding(dp(10), dp(8), dp(10), dp(8))
+                  savedBtn.setOnClickListener { showBookmarks() }
+                  addr.addView(savedBtn, lp(WRAP, WRAP, 0).apply { marginStart = dp(6) })
+                  val historyBtn = tv("📜", 17f, Color.WHITE, true, Gravity.CENTER)
+                  historyBtn.background = cardBg(cCard2, 12)
+                  historyBtn.setPadding(dp(10), dp(8), dp(10), dp(8))
+                  historyBtn.setOnClickListener { showHistory() }
+                  addr.addView(historyBtn, lp(WRAP, WRAP, 0).apply { marginStart = dp(6) })
+                  val desktopBtn = tv("🖥️", 17f, Color.WHITE, true, Gravity.CENTER)
+                  desktopBtn.background = cardBg(cCard2, 12)
+                  desktopBtn.setPadding(dp(10), dp(8), dp(10), dp(8))
+                  desktopBtn.setOnClickListener { toggleDesktopMode() }
+                  addr.addView(desktopBtn, lp(WRAP, WRAP, 0).apply { marginStart = dp(6) })
+                  browserPage.addView(addr, lp(MATCH, WRAP, 10))
+
+                  // شريط أدوات سريع: رجوع / تقدم / تحديث / الرئيسية
+                  val navTools = LinearLayout(this)
+                  navTools.orientation = LinearLayout.HORIZONTAL
+                  navTools.gravity = Gravity.CENTER
+                  navTools.setPadding(0, dp(5), 0, 0)
+
+                  fun navTool(label: String, action: () -> Unit): TextView {
+                      val b = tv(label, 16f, Color.WHITE, true, Gravity.CENTER)
+                      b.background = cardBg(cCard2, 12)
+                      b.setPadding(dp(12), dp(7), dp(12), dp(7))
+                      b.setOnClickListener { action() }
+                      navTools.addView(b, LinearLayout.LayoutParams(0, WRAP, 1f).apply {
+                          marginStart = dp(3)
+                          marginEnd = dp(3)
+                      })
+                      return b
+                  }
+
+                  navTool("⏮ رجوع") {
+                      if (webView.canGoBack()) webView.goBack() else toast("مفيش صفحة سابقة")
+                  }
+                  navTool("⏭ تقدم") {
+                      if (webView.canGoForward()) webView.goForward() else toast("مفيش صفحة بعدها")
+                  }
+                  navTool("🔄 تحديث") {
+                      if (!webView.url.isNullOrBlank()) webView.reload() else toast("افتح موقع الأول")
+                  }
+                  navTool("🏠 الرئيسية") {
+                      webView.stopLoading()
+                      found.clear()
+                      updateFound()
+                      foundBtn.visibility = View.GONE
+                      homeCard.visibility = View.VISIBLE
+                      urlBar.setText("")
+                      toast("رجعت للصفحة الرئيسية")
+                  }
+                  browserPage.addView(navTools, lp(MATCH, WRAP, 3))
+
+                  // أدوات إضافية: تكبير وتصغير ومسح كاش المتصفح
+                  val extraTools = LinearLayout(this)
+                  extraTools.orientation = LinearLayout.HORIZONTAL
+                  extraTools.gravity = Gravity.CENTER
+                  extraTools.setPadding(0, dp(4), 0, dp(2))
+
+                  fun extraTool(label: String, action: () -> Unit) {
+                      val b = tv(label, 14f, Color.WHITE, true, Gravity.CENTER)
+                      b.background = cardBg(cCard2, 12)
+                      b.setPadding(dp(10), dp(7), dp(10), dp(7))
+                      b.setOnClickListener { action() }
+                      extraTools.addView(b, LinearLayout.LayoutParams(0, WRAP, 1f).apply {
+                          marginStart = dp(3)
+                          marginEnd = dp(3)
+                      })
+                  }
+
+                  extraTool("🔎＋ تكبير") {
+                      if (webView.settings.supportZoom) webView.zoomIn()
+                      else toast("التكبير غير متاح في الصفحة دي")
+                  }
+                  extraTool("🔎－ تصغير") {
+                      if (webView.settings.supportZoom) webView.zoomOut()
+                      else toast("التصغير غير متاح في الصفحة دي")
+                  }
+                  extraTool("🧹 مسح الكاش") {
+                      AlertDialog.Builder(this)
+                          .setTitle("مسح ذاكرة المتصفح المؤقتة؟")
+                          .setMessage("ده هيمسح الملفات المؤقتة فقط، ومش هيمسح سجل التصفح أو المفضلة.")
+                          .setPositiveButton("امسح") { _, _ ->
+                              webView.clearCache(true)
+                              toast("تم مسح الكاش")
+                          }
+                          .setNegativeButton("إلغاء", null)
+                          .show()
+                  }
+                  browserPage.addView(extraTools, lp(MATCH, WRAP, 2))
+
+                  // أدوات الرابط الحالي: نسخ ومشاركة
+                  val linkTools = LinearLayout(this)
+                  linkTools.orientation = LinearLayout.HORIZONTAL
+                  linkTools.gravity = Gravity.CENTER
+                  linkTools.setPadding(0, dp(3), 0, dp(2))
+
+                  fun linkTool(label: String, action: () -> Unit) {
+                      val b = tv(label, 13f, Color.WHITE, true, Gravity.CENTER)
+                      b.background = cardBg(cCard2, 12)
+                      b.setPadding(dp(10), dp(8), dp(10), dp(8))
+                      b.setOnClickListener { action() }
+                      linkTools.addView(b, LinearLayout.LayoutParams(0, WRAP, 1f).apply {
+                          marginStart = dp(3)
+                          marginEnd = dp(3)
+                      })
+                  }
+
+                  linkTool("📋 نسخ الرابط") {
+                      val current = webView.url
+                      if (current.isNullOrBlank()) {
+                          toast("مفيش رابط مفتوح دلوقتي")
+                      } else {
+                          val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                          clipboard.setPrimaryClip(android.content.ClipData.newPlainText("VidSave URL", current))
+                          toast("تم نسخ الرابط 📋")
+                      }
+                  }
+                  linkTool("↗ مشاركة الرابط") {
+                      val current = webView.url
+                      if (current.isNullOrBlank()) {
+                          toast("مفيش رابط مفتوح دلوقتي")
+                      } else {
+                          val sendLink = Intent(Intent.ACTION_SEND).apply {
+                              type = "text/plain"
+                              putExtra(Intent.EXTRA_TEXT, current)
+                          }
+                          startActivity(Intent.createChooser(sendLink, "مشاركة رابط الصفحة"))
+                      }
+                  }
+                  browserPage.addView(linkTools, lp(MATCH, WRAP, 2))
+
+                  // إعدادات حجم النص داخل صفحات الويب
+                  val textScaleTools = LinearLayout(this)
+                  textScaleTools.orientation = LinearLayout.HORIZONTAL
+                  textScaleTools.gravity = Gravity.CENTER
+                  textScaleTools.setPadding(0, dp(3), 0, dp(2))
+
+                  fun scaleTool(label: String, action: () -> Unit) {
+                      val b = tv(label, 13f, Color.WHITE, true, Gravity.CENTER)
+                      b.background = cardBg(cCard2, 12)
+                      b.setPadding(dp(10), dp(8), dp(10), dp(8))
+                      b.setOnClickListener { action() }
+                      textScaleTools.addView(b, LinearLayout.LayoutParams(0, WRAP, 1f).apply {
+                          marginStart = dp(3)
+                          marginEnd = dp(3)
+                      })
+                  }
+
+                  scaleTool("🔎 خط أكبر") {
+                      webView.settings.textZoom = (webView.settings.textZoom + 10).coerceAtMost(200)
+                      toast("كبرنا خط الصفحة")
+                  }
+                  scaleTool("🔍 خط أصغر") {
+                      webView.settings.textZoom = (webView.settings.textZoom - 10).coerceAtLeast(50)
+                      toast("صغرنا خط الصفحة")
+                  }
+                  scaleTool("↩️ ضبط الخط") {
+                      webView.settings.textZoom = 100
+                      toast("رجعنا حجم الخط الطبيعي")
+                  }
+                  browserPage.addView(textScaleTools, lp(MATCH, WRAP, 2))
+
+                  pbar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+                  pbar.max = 100
+                  pbar.visibility = View.INVISIBLE
+                  pbar.progressTintList = ColorStateList.valueOf(cTeal)
+                  browserPage.addView(pbar, lp(MATCH, dp(3), 6))
+
+                  // الـ WebView
+                  webView = WebView(this)
+                  webView.setBackgroundColor(cBg)
+                  val s = webView.settings
+                  s.javaScriptEnabled = true
+                  s.domStorageEnabled = true
+                  s.setSupportZoom(true)
+                  s.builtInZoomControls = true
+                  s.displayZoomControls = false
+                  val desktopMode = prefs.getBoolean("desktop_mode", false)
+                  s.userAgentString = if (desktopMode) {
+                      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                  } else {
+                      WebSettings.getDefaultUserAgent(this)
+                  }
+                  s.useWideViewPort = desktopMode
+                  s.loadWithOverviewMode = desktopMode
+                  CookieManager.getInstance().setAcceptCookie(true)
+
+                  webView.webViewClient = object : WebViewClient() {
+                      override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                          val u = request?.url?.toString()
+                          if (u != null) sniff(u)
+                          return null
+                      }
+
+                      override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                          val u = request?.url?.toString() ?: return false
+                          return !(u.startsWith("http://") || u.startsWith("https://"))
+                      }
+
+                      override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                          super.onPageStarted(view, url, favicon)
+                          homeCard.visibility = View.GONE
+                          found.clear()
+                          updateFound()
+                          if (url != null) urlBar.setText(url)
+                      }
+
+                      override fun onPageFinished(view: WebView?, url: String?) {
+                          super.onPageFinished(view, url)
+                          saveVisit(url)
+                          scanJs(null)
+                      }
+                  }
+                  webView.webChromeClient = object : WebChromeClient() {
+                      override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                          pbar.progress = newProgress
+                          pbar.visibility = if (newProgress in 1..99) View.VISIBLE else View.INVISIBLE
+                      }
+                  }
+                  webView.setDownloadListener { url, _, _, mime, _ ->
+                      val m = mime ?: ""
+                      if (m.startsWith("video") || m.startsWith("audio") || isMedia(url)) {
+                          download(url)
+                      } else {
+                          toast("التطبيق ده للفيديو والصوت بس")
+                      }
+                  }
+
+                  // الشاشة الرئيسية للمتصفح (قبل أول فتح)
+                  val hc = LinearLayout(this)
+                  hc.orientation = LinearLayout.VERTICAL
+                  hc.setPadding(dp(4), dp(18), dp(4), dp(18))
+                  hc.addView(tv("إزاي تحمّل فيديو؟", 18f, Color.WHITE, true))
+                  val steps = LinearLayout(this)
+                  steps.orientation = LinearLayout.VERTICAL
+                  steps.background = cardBg(cCard, 16)
+                  steps.setPadding(dp(14), dp(12), dp(14), dp(14))
+                  steps.layoutParams = lp(MATCH, WRAP, 12)
+                  val stepLines = listOf(
+                      "1️⃣  اكتب اسم الموقع أو اللينك في البار اللي فوق",
+                      "2️⃣  أو من كروم دوس ⋮ ثم Share واختار VidSave",
+                      "3️⃣  شغّل الفيديو ثواني لحد ما يظهر زرار أخضر",
+                      "4️⃣  دوس على الزرار واختار الفيديو، وهيتحمّل في Movies/VidSave"
+                  )
+                  for (line in stepLines) {
+                      val t = tv(line, 13f, 0xFFD6DCEB.toInt())
+                      t.setPadding(0, dp(8), 0, 0)
+                      steps.addView(t)
+                  }
+                  hc.addView(steps)
+
+                  // ---------- قسم TikTok ----------
+                  val tikTokCard = LinearLayout(this)
+                  tikTokCard.orientation = LinearLayout.VERTICAL
+                  tikTokCard.background = cardBg(cCard, 16)
+                  tikTokCard.setPadding(dp(14), dp(14), dp(14), dp(14))
+                  tikTokCard.layoutParams = lp(MATCH, WRAP, 14)
+                  tikTokCard.addView(tv("🎵 تحميل TikTok", 17f, Color.WHITE, true))
+                  val tikTokDesc = tv(
+                      "حط رابط فيديو TikTok هنا وافتحه داخل المتصفح. للفيديوهات بتاعتك، استخدم خيار «Save video» الرسمي في TikTok لو متاح.",
+                      12f, cMuted
+                  )
+                  tikTokDesc.setPadding(0, dp(7), 0, dp(10))
+                  tikTokCard.addView(tikTokDesc)
+
+                  val tikTokUrl = EditText(this)
+                  tikTokUrl.hint = "https://www.tiktok.com/..."
+                  tikTokUrl.setHintTextColor(cMuted)
+                  tikTokUrl.setTextColor(Color.WHITE)
+                  tikTokUrl.textSize = 13f
+                  tikTokUrl.setSingleLine(true)
+                  tikTokUrl.inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                      android.text.InputType.TYPE_TEXT_VARIATION_URI
+                  tikTokUrl.layoutDirection = View.LAYOUT_DIRECTION_LTR
+                  tikTokUrl.background = cardBg(cCard2, 12)
+                  tikTokUrl.setPadding(dp(12), dp(10), dp(12), dp(10))
+                  tikTokCard.addView(tikTokUrl, lp(MATCH, WRAP, 2))
+
+                  val tikTokOpen = tv("▶ افتح رابط TikTok", 14f, Color.WHITE, true, Gravity.CENTER)
+                  tikTokOpen.background = roundBg(cTeal, 12)
+                  tikTokOpen.setPadding(dp(12), dp(11), dp(12), dp(11))
+                  tikTokOpen.setOnClickListener {
+                      val raw = tikTokUrl.text.toString().trim()
+                      val link = if (raw.isBlank()) "https://www.tiktok.com/" else raw
+                      val host = Uri.parse(link).host?.lowercase() ?: ""
+                      if (link.startsWith("https://") &&
+                          (host == "www.tiktok.com" || host == "tiktok.com" ||
+                           host == "vm.tiktok.com" || host == "vt.tiktok.com")) {
+                          urlBar.setText(link)
+                          loadPage(link)
+                      } else {
+                          toast("اكتب رابط TikTok صحيح يبدأ بـ https://")
+                      }
+                  }
+                  tikTokCard.addView(tikTokOpen, lp(MATCH, WRAP, 10))
+                  hc.addView(tikTokCard)
+
+                  val warn = tv(
+                      "⚠️ مش هيشتغل مع يوتيوب ونتفليكس وأي موقع بيحمي الفيديو بتاعه. وحمّل بس الفيديوهات اللي ليك حق فيها.",
+                      12f, cAmber
+                  )
+                  warn.background = roundBg(cAmberBg, 14)
+                  warn.setPadding(dp(14), dp(12), dp(14), dp(12))
+                  warn.layoutParams = lp(MATCH, WRAP, 12)
+                  hc.addView(warn)
+                  val homeScroll = ScrollView(this)
+                  homeScroll.setBackgroundColor(cBg)
+                  homeScroll.addView(hc)
+                  homeCard = homeScroll
+
+                  foundBtn = tv("", 14f, Color.WHITE, true, Gravity.CENTER)
+                  foundBtn.background = roundBg(cTeal, 26)
+                  foundBtn.setPadding(dp(20), dp(13), dp(20), dp(13))
+                  foundBtn.visibility = View.GONE
+                  foundBtn.setOnClickListener { scanJs { showFoundDialog() } }
+
+                  val area = FrameLayout(this)
+                  area.addView(webView, FrameLayout.LayoutParams(MATCH, MATCH))
+                  area.addView(homeCard, FrameLayout.LayoutParams(MATCH, MATCH))
+                  area.addView(
+                      foundBtn,
+                      FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                          bottomMargin = dp(14)
+                      }
+                  )
+                  browserPage.addView(area, LinearLayout.LayoutParams(MATCH, 0, 1f).apply { topMargin = dp(6) })
+              }
+
+              // ---------- صفحة التحميلات ----------
+              private fun buildDownloads() {
+                  dlPage = LinearLayout(this)
+                  dlPage.orientation = LinearLayout.VERTICAL
+                  dlPage.setPadding(dp(16), dp(34), dp(16), dp(8))
+
+                  val head = LinearLayout(this)
+                  head.orientation = LinearLayout.HORIZONTAL
+                  head.gravity = Gravity.CENTER_VERTICAL
+                  head.addView(tv("التحميلات", 22f, Color.WHITE, true), LinearLayout.LayoutParams(0, WRAP, 1f))
+                  val clr = tv("🗑 مسح السجل", 12f, cMuted, false, Gravity.CENTER)
+                  clr.background = cardBg(cCard2, 10)
+                  clr.setPadding(dp(10), dp(6), dp(10), dp(6))
+                  clr.setOnClickListener {
+                      prefs.edit().remove("list").apply()
+                      renderDownloads()
+                      toast("السجل اتمسح (الملفات لسه في الموبايل)")
+                  }
+                  head.addView(clr)
+                  val clearDone = tv("🧹 المكتمل", 12f, cTeal, true, Gravity.CENTER)
+                  clearDone.background = cardBg(cCard2, 10)
+                  clearDone.setPadding(dp(10), dp(6), dp(10), dp(6))
+                  clearDone.setOnClickListener {
+                      AlertDialog.Builder(this)
+                          .setTitle("مسح التحميلات المكتملة؟")
+                          .setMessage("هيتم حذف الملفات المكتملة من الموبايل، والتحميلات اللي لسه شغالة هتفضل.")
+                          .setPositiveButton("امسح المكتمل") { _, _ -> clearCompletedDownloads() }
+                          .setNegativeButton("إلغاء", null)
+                          .show()
+                  }
+                  head.addView(clearDone, lp(WRAP, WRAP, 0).apply { marginStart = dp(6) })
+                  val shareList = tv("↗ مشاركة القائمة", 12f, Color.WHITE, true, Gravity.CENTER)
+                  shareList.background = cardBg(cCard2, 10)
+                  shareList.setPadding(dp(10), dp(6), dp(10), dp(6))
+                  shareList.setOnClickListener { shareDownloadList() }
+                  head.addView(shareList, lp(WRAP, WRAP, 0).apply { marginStart = dp(6) })
+                  dlPage.addView(head)
+
+                  val tip = tv("دوس على الملف لفتحه  •  شارك ملف أو شارك قائمة التحميلات • تنظيف المكتمل متاح من فوق", 11f, cMuted, false, Gravity.CENTER)
+                  tip.setPadding(0, dp(10), 0, dp(4))
+                  dlPage.addView(tip)
+
+                  dlBox = LinearLayout(this)
+                  dlBox.orientation = LinearLayout.VERTICAL
+                  dlSearch = EditText(this).apply {
+                      hint = "🔎  ابحث في التحميلات بالاسم"
+                      setSingleLine(true)
+                      textSize = 14f
+                      setTextColor(Color.WHITE)
+                      setHintTextColor(cMuted)
+                      setPadding(dp(14), dp(10), dp(14), dp(10))
+                      background = cardBg(cCard, 14)
+                  }
+                  dlPage.addView(dlSearch, lp(MATCH, WRAP, 10))
+                  dlSearch.addTextChangedListener(object : TextWatcher {
+                      override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                      override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { renderDownloads() }
+                      override fun afterTextChanged(s: Editable?) {}
+                  })
+
+                  val sv = ScrollView(this)
+                  sv.addView(dlBox)
+                  dlPage.addView(sv, LinearLayout.LayoutParams(MATCH, 0, 1f))
+              }
+
+              // ---------- Lifecycle ----------
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  window.statusBarColor = cBg
+                  window.navigationBarColor = cBg
+
+                  if (Build.VERSION.SDK_INT in 23..28 &&
+                      checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+                  ) {
+                      requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 1)
+                  }
+
+                  buildBrowser()
+                  buildDownloads()
+                  aboutPage = buildAbout()
+
+                  val content = FrameLayout(this)
+                  content.addView(browserPage, FrameLayout.LayoutParams(MATCH, MATCH))
+                  content.addView(dlPage, FrameLayout.LayoutParams(MATCH, MATCH))
+                  content.addView(aboutPage, FrameLayout.LayoutParams(MATCH, MATCH))
+
+                  val bar = LinearLayout(this)
+                  bar.orientation = LinearLayout.HORIZONTAL
+                  bar.setBackgroundColor(cCard)
+                  bar.setPadding(dp(10), dp(8), dp(10), dp(10))
+                  val labels = listOf("🌐  المتصفح", "⬇️  التحميلات", "👤  المطوّر")
+                  for (k in labels.indices) {
+                      val t = tv(labels[k], 13f, cMuted, true, Gravity.CENTER)
+                      t.setPadding(0, dp(10), 0, dp(10))
+                      t.setOnClickListener { showTab(k) }
+                      tabs.add(t)
+                      bar.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f).apply {
+                          marginStart = dp(3)
+                          marginEnd = dp(3)
+                      })
+                  }
+
+                  val root = LinearLayout(this)
+                  root.orientation = LinearLayout.VERTICAL
+                  root.setBackgroundColor(cBg)
+                  root.layoutDirection = View.LAYOUT_DIRECTION_RTL
+                  root.addView(content, LinearLayout.LayoutParams(MATCH, 0, 1f))
+                  root.addView(bar)
+                  setContentView(root)
+
+                  showTab(0)
+                  handleIntent(intent)
+              }
+
+              private fun handleIntent(i: Intent?) {
+                  if (i == null) return
+                  if (i.action == Intent.ACTION_SEND) {
+                      val text = i.getStringExtra(Intent.EXTRA_TEXT) ?: return
+                      val u = Regex("https?://\\S+").find(text)?.value ?: return
+                      showTab(0)
+                      urlBar.setText(u)
+                      loadPage(u)
+                  }
+              }
+
+              override fun onNewIntent(intent: Intent) {
+                  super.onNewIntent(intent)
+                  handleIntent(intent)
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  if (tab == 0) webView.onResume()
+                  if (tab == 1) {
+                      renderDownloads()
+                      handler.removeCallbacks(ticker)
+                      handler.post(ticker)
+                  }
+              }
+
+              override fun onPause() {
+                  super.onPause()
+                  handler.removeCallbacks(ticker)
+                  webView.onPause()
+              }
+
+              override fun onDestroy() {
+                  super.onDestroy()
+                  webView.destroy()
+              }
+
+              override fun onBackPressed() {
+                  if (tab != 0) {
+                      showTab(0)
+                      return
+                  }
+                  if (webView.canGoBack()) {
+                      webView.goBack()
+                      return
+                  }
+                  super.onBackPressed()
+              }
+          }
+          EOF
+
+      - name: Apply developer info
+        run: |
+          python3 - <<'PY'
+          import os
+          p = "app/src/main/java/com/vidsave/app/MainActivity.kt"
+          s = open(p, encoding="utf-8").read()
+
+          def esc(v):
+              return v.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
+
+          for k in ("DEV_NAME", "DEV_PHONE", "DEV_FACEBOOK", "DEV_INSTAGRAM"):
+              s = s.replace("__" + k + "__", esc(os.environ.get(k, "")))
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+
+      - name: Create logo and app icon
+        run: |
+          pip install pillow
+          python3 - <<'PY'
+          from PIL import Image, ImageDraw
+
+          S = 1024
+          top, bot = (20, 184, 166), (59, 110, 245)
+
+          def lerp(a, b, t):
+              return int(a + (b - a) * t)
+
+          bg = Image.new("RGBA", (S, S))
+          bd = ImageDraw.Draw(bg)
+          for y in range(S):
+              t = y / (S - 1)
+              bd.line((0, y, S, y), fill=(lerp(top[0], bot[0], t), lerp(top[1], bot[1], t), lerp(top[2], bot[2], t), 255))
+
+          mask = Image.new("L", (S, S), 0)
+          ImageDraw.Draw(mask).rounded_rectangle((0, 0, S - 1, S - 1), radius=220, fill=255)
+
+          im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+          im.paste(bg, (0, 0), mask)
+          d = ImageDraw.Draw(im)
+          w = (255, 255, 255, 255)
+
+          # شاشة الفيديو + زرار التشغيل
+          d.rounded_rectangle((190, 190, 834, 620), radius=80, fill=w)
+          d.polygon([(450, 300), (450, 510), (630, 405)], fill=(32, 150, 190, 255))
+
+          # سهم التحميل
+          d.rectangle((482, 660, 542, 780), fill=w)
+          d.polygon([(412, 760), (612, 760), (512, 880)], fill=w)
+          d.rounded_rectangle((352, 900, 672, 940), radius=20, fill=w)
+
+          im.resize((256, 256), Image.LANCZOS).save("app/src/main/res/drawable-nodpi/logo.png")
+          im.resize((192, 192), Image.LANCZOS).save("app/src/main/res/mipmap-nodpi/ic_launcher.png")
+          PY
+
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VidSave-APK
+          path: app/build/outputs/apk/debug/*.apk
